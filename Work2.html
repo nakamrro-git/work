@@ -1,0 +1,305 @@
+﻿<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>仕事 = F-xグラフの面積 (ドラッグ操作版)</title>
+    
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                displayMath: [['$$', '$$'], ['\\[', '\\]']]
+            }
+        };
+    </script>
+	<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #f5f7fa;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { color: #333; margin-bottom: 10px; }
+        .controls {
+            margin-bottom: 15px;
+            background: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        button {
+            padding: 8px 16px;
+            font-size: 14px;
+            cursor: pointer;
+            border: none;
+            background-color: #007bff;
+            color: white;
+            border-radius: 4px;
+            margin-right: 10px;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #0056b3; }
+        button.active { background-color: #28a745; }
+        #canvas-container {
+            position: relative;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        canvas { background-color: #ffffff; display: block; }
+        .info-panel {
+            margin-top: 10px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #444;
+        }
+        .instructions {
+            margin-bottom: 10px;
+            color: #666;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>仕事 $W = \int F \, dx$ (グラフの面積)</h1>
+    <div class="instructions">※上の青い荷物をマウスで右へドラッグして動かしてください！</div>
+    
+    <div class="controls">
+        <button id="btn-const" class="active" onclick="setMode('const')">1. 一定の力 (長方形)</button>
+        <button id="btn-spring" onclick="setMode('spring')">2. バネの力 (三角形)</button>
+        <button id="btn-manual" onclick="setMode('manual')">3. 自由変化 (上下ドラッグで力も変わる)</button>
+        <button onclick="resetSim()" style="background-color: #dc3545;">リセット</button>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="simCanvas" width="700" height="500"></canvas>
+    </div>
+
+    <div class="info-panel">
+        現在の位置 $x$: <span id="val-x">0.00</span> m | 
+        加わっている力 $F$: <span id="val-f">0.00</span> N | 
+        <span style="color: #ff6b6b;">総仕事量 $W$ (面積): <span id="val-w">0.00</span> J</span>
+    </div>
+
+<script>
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+
+// --- 物理状態変数 ---
+let mode = 'const'; 
+let x = 0;          // 物体の位置 (m)
+let F = 20;         // 現在の力 (N)
+let W = 0;          // 総仕事量 (J)
+let history = [];   // 過去の軌跡 [{x, F}]
+
+// --- ドラッグ操作用変数 ---
+let isDragging = false;
+
+// --- 描画レイアウト定数 ---
+const ANIM_Y = 100;      // アニメーション（箱）のY中心線
+const GRAPH_ORIGIN_X = 80;
+const GRAPH_ORIGIN_Y = 440;
+const SCALE_X = 50;      // 1m = 50px
+const SCALE_Y = 8;       // 1N = 8px
+const MAX_X = 11;        // 最大移動距離
+const BOX_SIZE = 50;
+
+// --- マウスイベント処理 (ドラッグアルゴリズム) ---
+canvas.addEventListener('mousedown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    // 現在の箱のピクセル位置を計算
+    let boxPixelX = GRAPH_ORIGIN_X + (x * SCALE_X);
+    
+    // マウスが箱の範囲内にあるか判定
+    if (mouseX >= boxPixelX - BOX_SIZE/2 && mouseX <= boxPixelX + BOX_SIZE/2 &&
+        mouseY >= ANIM_Y - BOX_SIZE/2 && mouseY <= ANIM_Y + BOX_SIZE/2) {
+        isDragging = true;
+    }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    // マウス位置から新しいx(m)を逆算
+    let newX = (mouseX - GRAPH_ORIGIN_X) / SCALE_X;
+    
+    // 後退はできない仕様（仕事の蓄積をシンプルに見せるため）
+    if (newX > x && newX <= MAX_X) {
+        let dx = newX - x; // このフレームでの微小移動距離
+
+        // モードごとの力の決定
+        if (mode === 'const') {
+            F = 20;
+        } else if (mode === 'spring') {
+            F = newX * 3; // 位置に比例
+        } else if (mode === 'manual') {
+            // 上下のマウス位置で力をリアルタイム変更 (0～35N)
+            let targetF = (GRAPH_ORIGIN_Y - mouseY) / SCALE_Y;
+            F = Math.max(0, Math.min(35, targetF));
+        }
+
+        // 微小仕事の蓄積
+        W += F * dx;
+        x = newX;
+
+        // 軌跡の保存
+        history.push({x: x, f: F});
+    }
+});
+
+window.addEventListener('mouseup', () => {
+    isDragging = false;
+});
+
+function setMode(newMode) {
+    mode = newMode;
+    document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+    document.getElementById(`btn-${newMode}`)?.classList.add('active');
+    resetSim();
+}
+
+function resetSim() {
+    x = 0;
+    W = 0;
+    history = [];
+    if (mode === 'const') F = 20;
+    if (mode === 'spring') F = 0;
+    if (mode === 'manual') F = 15;
+    isDragging = false;
+}
+
+function toPixel(physX, physF) {
+    return {
+        x: GRAPH_ORIGIN_X + (physX * SCALE_X),
+        y: GRAPH_ORIGIN_Y - (physF * SCALE_Y)
+    };
+}
+
+// --- メインループ（描画のみに専念） ---
+function loop() {
+    draw();
+
+    // UI数値更新
+    document.getElementById('val-x').innerText = x.toFixed(2);
+    document.getElementById('val-f').innerText = F.toFixed(2);
+    document.getElementById('val-w').innerText = W.toFixed(2);
+
+    requestAnimationFrame(loop);
+}
+
+// --- 描画処理 ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // ==========================================
+    // 1. 上部：物体の引っ張りアニメーション
+    // ==========================================
+    // 地面
+    ctx.strokeStyle = '#ccc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(GRAPH_ORIGIN_X, ANIM_Y + BOX_SIZE/2);
+    ctx.lineTo(canvas.width - 20, ANIM_Y + BOX_SIZE/2);
+    ctx.stroke();
+
+    // 物体（箱）
+    let boxX = GRAPH_ORIGIN_X + (x * SCALE_X);
+    ctx.fillStyle = isDragging ? '#28a745' : '#4a90e2'; // ドラッグ中は緑色に変化
+    ctx.fillRect(boxX - BOX_SIZE/2, ANIM_Y - BOX_SIZE/2, BOX_SIZE, BOX_SIZE);
+    ctx.strokeStyle = isDragging ? '#1e7e34' : '#357abd';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX - BOX_SIZE/2, ANIM_Y - BOX_SIZE/2, BOX_SIZE, BOX_SIZE);
+
+    // 文字「荷物」
+    ctx.fillStyle = 'white';
+    ctx.font = '14px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('荷物', boxX, ANIM_Y + 5);
+
+    // 力の矢印
+    if (F > 0) {
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.fillStyle = '#ff6b6b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(boxX + BOX_SIZE/2, ANIM_Y);
+        ctx.lineTo(boxX + BOX_SIZE/2 + (F * 4), ANIM_Y);
+        ctx.stroke();
+        
+        ctx.beginPath();
+        ctx.moveTo(boxX + BOX_SIZE/2 + (F * 4), ANIM_Y - 8);
+        ctx.lineTo(boxX + BOX_SIZE/2 + 12 + (F * 4), ANIM_Y);
+        ctx.lineTo(boxX + BOX_SIZE/2 + (F * 4), ANIM_Y + 8);
+        ctx.fill();
+        
+        ctx.textAlign = 'left';
+        ctx.fillText(`F = ${F.toFixed(1)} N`, boxX + BOX_SIZE/2 + 5, ANIM_Y - 15);
+    }
+
+    // ==========================================
+    // 2. 下部：F-x グラフエリア
+    // ==========================================
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(GRAPH_ORIGIN_X, 200);
+    ctx.lineTo(GRAPH_ORIGIN_X, GRAPH_ORIGIN_Y);
+    ctx.lineTo(canvas.width - 20, GRAPH_ORIGIN_Y);
+    ctx.stroke();
+
+    ctx.fillStyle = '#333';
+    ctx.font = '16px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText('力 F (N)', GRAPH_ORIGIN_X - 60, 210);
+    ctx.fillText('位置 x (m)', canvas.width - 90, GRAPH_ORIGIN_Y + 25);
+
+    // 面積（仕事）の塗りつぶし
+    if (history.length > 0) {
+        ctx.fillStyle = 'rgba(255, 107, 107, 0.3)';
+        ctx.beginPath();
+        let startPt = toPixel(0, 0);
+        ctx.moveTo(startPt.x, startPt.y);
+        
+        for (let i = 0; i < history.length; i++) {
+            let pt = toPixel(history[i].x, history[i].f);
+            ctx.lineTo(pt.x, pt.y);
+        }
+        
+        let endPt = toPixel(x, 0);
+        ctx.lineTo(endPt.x, endPt.y);
+        ctx.closePath();
+        ctx.fill();
+
+        // グラフの主線
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        let initPt = toPixel(history[0].x, history[0].f);
+        ctx.moveTo(initPt.x, initPt.y);
+        for (let i = 1; i < history.length; i++) {
+            let pt = toPixel(history[i].x, history[i].f);
+            ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+    }
+}
+
+// ループ開始
+loop();
+</script>
+
+</body>
+</html>
